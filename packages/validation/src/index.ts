@@ -29,7 +29,7 @@ export const updateTaskSchema = createTaskSchema.partial().omit({ projectId: tru
 
 export const addMemberSchema = z.object({
   projectId: z.string().uuid(),
-  userId: z.string(),
+  email: z.string().email('Invalid email address'),
   role: projectMemberRoleEnum.default('member'),
 });
 

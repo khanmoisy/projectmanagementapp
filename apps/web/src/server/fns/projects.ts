@@ -1,11 +1,61 @@
 import { createServerFn } from '@tanstack/react-start';
 import { db, project, projectMember, user } from '@managementapp/db';
 import { auth } from '~/lib/auth';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, ilike } from 'drizzle-orm';
 import { z } from 'zod';
 import { updateProjectSchema, addMemberSchema } from '@managementapp/validation';
+import { getServerRequest } from '~/server/request';
 
-export const getProjectsFn = createServerFn({ method: 'GET' }).handler(async ({ request }) => {
+/**
+ * Get the user's role in a project.
+ * Returns: 'owner' | 'admin' | 'member' | 'viewer' | null
+ */
+async function getUserProjectRole(context: { request?: Request } | undefined, projectId: string): Promise<'owner' | 'admin' | 'member' | 'viewer' | null> {
+  'use server';
+  const request = getServerRequest(context);
+  const session = await auth.api.getSession({ headers: request.headers });
+  if (!session?.user) return null;
+
+  // Check if user is project owner
+  const p = await db.select().from(project).where(eq(project.id, projectId));
+  if (p.length > 0 && p[0].ownerId === session.user.id) return 'owner';
+
+  // Check project membership
+  const m = await db
+    .select()
+    .from(projectMember)
+    .where(and(eq(projectMember.projectId, projectId), eq(projectMember.userId, session.user.id)));
+  if (m.length === 0) return null;
+
+  return m[0].role;
+}
+
+/**
+ * Verify user has at least the required role for a project.
+ * Throws if unauthorized.
+ * Role hierarchy: owner > admin > member > viewer
+ */
+async function requireProjectRole(
+  context: { request?: Request } | undefined,
+  projectId: string,
+  requiredRole: 'owner' | 'admin' | 'member' | 'viewer'
+): Promise<{ session: any; role: 'owner' | 'admin' | 'member' | 'viewer' }> {
+  const role = await getUserProjectRole(context, projectId);
+  if (!role) throw new Error('Unauthorized');
+
+  const roleHierarchy = { owner: 4, admin: 3, member: 2, viewer: 1 };
+  if (roleHierarchy[role] < roleHierarchy[requiredRole]) {
+    throw new Error('Forbidden: insufficient permissions');
+  }
+
+  const request = getServerRequest(context);
+  const session = await auth.api.getSession({ headers: request.headers });
+  return { session, role };
+}
+
+export const getProjectsFn = createServerFn({ method: 'GET' }).handler(async ({ context }) => {
+  'use server';
+  const request = getServerRequest(context);
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session?.user) throw new Error('Unauthorized');
   const projects = await db.select().from(project).where(eq(project.ownerId, session.user.id));
@@ -14,12 +64,11 @@ export const getProjectsFn = createServerFn({ method: 'GET' }).handler(async ({ 
 
 export const getProjectFn = createServerFn({ method: 'GET' })
   .validator(z.object({ id: z.string().uuid() }))
-  .handler(async ({ data, request }) => {
-    const session = await auth.api.getSession({ headers: request.headers });
-    if (!session?.user) throw new Error('Unauthorized');
+  .handler(async ({ data, context }) => {
+    'use server';
+    await requireProjectRole(context, data.id, 'viewer');
     const projects = await db.select().from(project).where(eq(project.id, data.id));
     if (projects.length === 0) throw new Error('Not found');
-    if (projects[0].ownerId !== session.user.id) throw new Error('Forbidden');
     return projects[0];
   });
 
@@ -30,7 +79,9 @@ export const createProjectFn = createServerFn({ method: 'POST' })
     status: z.enum(['planning', 'active', 'on_hold', 'completed', 'archived']).optional(),
     deadline: z.string().datetime().optional().or(z.date().optional()),
   }))
-  .handler(async ({ data, request }) => {
+  .handler(async ({ data, context }) => {
+    'use server';
+    const request = getServerRequest(context);
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user) throw new Error('Unauthorized');
     const [created] = await db.insert(project).values({
@@ -48,12 +99,11 @@ export const updateProjectFn = createServerFn({ method: 'POST' })
     id: z.string().uuid(),
     data: updateProjectSchema,
   }))
-  .handler(async ({ data, request }) => {
-    const session = await auth.api.getSession({ headers: request.headers });
-    if (!session?.user) throw new Error('Unauthorized');
+  .handler(async ({ data, context }) => {
+    'use server';
+    await requireProjectRole(context, data.id, 'admin');
     const projects = await db.select().from(project).where(eq(project.id, data.id));
     if (projects.length === 0) throw new Error('Not found');
-    if (projects[0].ownerId !== session.user.id) throw new Error('Forbidden');
     const parsed = updateProjectSchema.parse(data.data);
     const updateData: any = { ...parsed, updatedAt: new Date() };
     if (parsed.deadline) {
@@ -65,24 +115,22 @@ export const updateProjectFn = createServerFn({ method: 'POST' })
 
 export const deleteProjectFn = createServerFn({ method: 'POST' })
   .validator(z.object({ id: z.string().uuid() }))
-  .handler(async ({ data, request }) => {
-    const session = await auth.api.getSession({ headers: request.headers });
-    if (!session?.user) throw new Error('Unauthorized');
+  .handler(async ({ data, context }) => {
+    'use server';
+    await requireProjectRole(context, data.id, 'owner');
     const projects = await db.select().from(project).where(eq(project.id, data.id));
     if (projects.length === 0) throw new Error('Not found');
-    if (projects[0].ownerId !== session.user.id) throw new Error('Forbidden');
     await db.delete(project).where(eq(project.id, data.id));
     return { success: true };
   });
 
 export const getProjectMembersFn = createServerFn({ method: 'GET' })
   .validator(z.object({ projectId: z.string().uuid() }))
-  .handler(async ({ data, request }) => {
-    const session = await auth.api.getSession({ headers: request.headers });
-    if (!session?.user) throw new Error('Unauthorized');
+  .handler(async ({ data, context }) => {
+    'use server';
+    await requireProjectRole(context, data.projectId, 'viewer');
     const p = await db.select().from(project).where(eq(project.id, data.projectId));
     if (p.length === 0) throw new Error('Not found');
-    if (p[0].ownerId !== session.user.id) throw new Error('Forbidden');
     const members = await db
       .select({
         id: projectMember.id,
@@ -101,15 +149,31 @@ export const getProjectMembersFn = createServerFn({ method: 'GET' })
 
 export const addProjectMemberFn = createServerFn({ method: 'POST' })
   .validator(addMemberSchema)
-  .handler(async ({ data, request }) => {
-    const session = await auth.api.getSession({ headers: request.headers });
-    if (!session?.user) throw new Error('Unauthorized');
+  .handler(async ({ data, context }) => {
+    'use server';
+    await requireProjectRole(context, data.projectId, 'admin');
     const p = await db.select().from(project).where(eq(project.id, data.projectId));
     if (p.length === 0) throw new Error('Not found');
-    if (p[0].ownerId !== session.user.id) throw new Error('Forbidden');
+
+    // Look up user by email (case-insensitive)
+    const normalizedEmail = data.email.trim().toLowerCase();
+    const foundUser = await db.select().from(user).where(ilike(user.email, normalizedEmail));
+    if (foundUser.length === 0) {
+      throw new Error('No registered user found with this email.');
+    }
+    const targetUserId = foundUser[0].id;
+
+    // Check for duplicate membership (the unique constraint will also catch this)
+    const existingMember = await db.select().from(projectMember).where(
+      and(eq(projectMember.projectId, data.projectId), eq(projectMember.userId, targetUserId))
+    );
+    if (existingMember.length > 0) {
+      throw new Error('User is already a member of this project.');
+    }
+
     const [member] = await db.insert(projectMember).values({
       projectId: data.projectId,
-      userId: data.userId,
+      userId: targetUserId,
       role: data.role,
     }).returning();
     return member;
@@ -117,12 +181,11 @@ export const addProjectMemberFn = createServerFn({ method: 'POST' })
 
 export const removeProjectMemberFn = createServerFn({ method: 'POST' })
   .validator(z.object({ projectId: z.string().uuid(), userId: z.string() }))
-  .handler(async ({ data, request }) => {
-    const session = await auth.api.getSession({ headers: request.headers });
-    if (!session?.user) throw new Error('Unauthorized');
+  .handler(async ({ data, context }) => {
+    'use server';
+    await requireProjectRole(context, data.projectId, 'admin');
     const p = await db.select().from(project).where(eq(project.id, data.projectId));
     if (p.length === 0) throw new Error('Not found');
-    if (p[0].ownerId !== session.user.id) throw new Error('Forbidden');
     await db.delete(projectMember).where(and(eq(projectMember.projectId, data.projectId), eq(projectMember.userId, data.userId)));
     return { success: true };
   });
@@ -133,12 +196,38 @@ export const updateProjectMemberRoleFn = createServerFn({ method: 'POST' })
     userId: z.string(),
     role: z.enum(['owner', 'admin', 'member', 'viewer']),
   }))
-  .handler(async ({ data, request }) => {
-    const session = await auth.api.getSession({ headers: request.headers });
-    if (!session?.user) throw new Error('Unauthorized');
+  .handler(async ({ data, context }) => {
+    'use server';
+    // Require admin or owner to change roles
+    await requireProjectRole(context, data.projectId, 'admin');
     const p = await db.select().from(project).where(eq(project.id, data.projectId));
     if (p.length === 0) throw new Error('Not found');
-    if (p[0].ownerId !== session.user.id) throw new Error('Forbidden');
+
+    // Get current role of target user
+    const targetMember = await db.select().from(projectMember).where(
+      and(eq(projectMember.projectId, data.projectId), eq(projectMember.userId, data.userId))
+    );
+    if (targetMember.length === 0) throw new Error('Member not found');
+
+    const currentRole = targetMember[0].role;
+
+    // Only owner can assign 'owner' role
+    if (data.role === 'owner') {
+      await requireProjectRole(context, data.projectId, 'owner');
+    }
+
+    // Prevent demoting the project owner
+    if (currentRole === 'owner' && p[0].ownerId === data.userId) {
+      throw new Error('Cannot change the project owner\'s role');
+    }
+
+    // Admins cannot promote to owner or demote other admins
+    const requesterRole = await getUserProjectRole(context, data.projectId);
+    if (requesterRole === 'admin') {
+      if (data.role === 'owner') throw new Error('Admins cannot assign owner role');
+      if (currentRole === 'admin' && data.role !== 'admin') throw new Error('Admins cannot demote other admins');
+    }
+
     const [updated] = await db.update(projectMember)
       .set({ role: data.role })
       .where(and(eq(projectMember.projectId, data.projectId), eq(projectMember.userId, data.userId)))

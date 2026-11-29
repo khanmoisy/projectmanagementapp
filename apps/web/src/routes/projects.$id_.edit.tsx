@@ -1,15 +1,23 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useNavigate, redirect } from '@tanstack/react-router';
 import { Card, CardContent, CardHeader, CardTitle, Button, Input, Label, Textarea, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@managementapp/ui';
-import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { getProjectFn } from '~/server/fns/projects';
 import { updateProjectFn, deleteProjectFn } from '~/server/fns/projects';
 import type { ProjectStatus } from '@managementapp/types';
+import { getCurrentUserFn } from '~/server/fns/auth';
 
 const projectStatusOptions: ProjectStatus[] = ['planning', 'active', 'on_hold', 'completed', 'archived'];
 
-export const Route = createFileRoute('/projects/$id/edit')({
+export const Route = createFileRoute('/projects/$id_/edit')({
+  beforeLoad: async () => {
+    const user = await getCurrentUserFn();
+
+    if (!user) {
+      throw redirect({ to: '/auth/sign-in' });
+    }
+  },
   component: EditProject,
 });
 
@@ -19,7 +27,7 @@ function EditProject() {
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [status, setStatus] = useState<ProjectStatus>('planning');
+  const [status, setStatus] = useState<string>('planning');
   const [deadline, setDeadline] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -27,6 +35,22 @@ function EditProject() {
     queryKey: ['projects', id],
     queryFn: () => getProjectFn({ data: { id } }),
   });
+
+  // Populate form fields from fetched project data
+  useEffect(() => {
+    if (project) {
+      setName(project.name);
+      setDescription(project.description || '');
+      setStatus(project.status);
+      // deadline is Date | null | undefined; convert to datetime-local format (YYYY-MM-DDTHH:mm)
+      if (project.deadline) {
+        const d = project.deadline instanceof Date ? project.deadline : new Date(project.deadline);
+        if (!isNaN(d.getTime())) {
+          setDeadline(d.toISOString().slice(0, 16));
+        }
+      }
+    }
+  }, [project]);
 
   const updateProject = useMutation({
     mutationFn: async (data: { name: string; description: string; status: ProjectStatus; deadline?: string }) => {
@@ -36,7 +60,7 @@ function EditProject() {
       queryClient.invalidateQueries({ queryKey: ['projects', id] });
       queryClient.invalidateQueries({ queryKey: ['projects'] });
       toast.success('Project updated');
-      navigate({ to: '/projects/$id', params: { id } });
+      navigate({ to: '/projects/$id', params: { id }, search: { page: 1, limit: 10 } });
     },
     onError: () => toast.error('Failed to update project'),
   });
@@ -55,7 +79,7 @@ function EditProject() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    updateProject.mutate({ name, description, status, deadline: deadline || undefined });
+    updateProject.mutate({ name, description, status: status as ProjectStatus, deadline: deadline || undefined });
   };
 
   if (isLoading) {
@@ -107,7 +131,7 @@ function EditProject() {
               <Button type="submit" disabled={updateProject.isPending}>
                 {updateProject.isPending ? 'Saving...' : 'Save Changes'}
               </Button>
-              <Button variant="outline" onClick={() => navigate({ to: '/projects/$id', params: { id } })}>
+              <Button variant="outline" onClick={() => navigate({ to: '/projects/$id', params: { id }, search: { page: 1, limit: 10 } })}>
                 Cancel
               </Button>
             </div>

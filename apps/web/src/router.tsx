@@ -2,7 +2,7 @@ import { createRouter as createTanStackRouter } from '@tanstack/react-router';
 import { routeTree } from './routeTree.gen';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-export function createRouter() {
+export function createRouter(request?: Request) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -14,7 +14,7 @@ export function createRouter() {
 
   const router = createTanStackRouter({
     routeTree,
-    context: { queryClient },
+    context: { queryClient, request },
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,
     Wrap: ({ children }) => (
@@ -28,5 +28,12 @@ export function createRouter() {
 declare module '@tanstack/react-router' {
   interface Register {
     router: ReturnType<typeof createRouter>;
+  }
+}
+
+// Extend the router context to include the request
+declare module '@tanstack/react-router' {
+  interface AnyRouterContext {
+    request?: Request;
   }
 }

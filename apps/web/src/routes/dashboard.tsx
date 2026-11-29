@@ -1,14 +1,22 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, redirect } from '@tanstack/react-router';
 import { Card, CardContent, CardHeader, CardTitle, Button, Skeleton } from '@managementapp/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { getProjectsFn } from '~/server/fns/projects';
+import { authClient, getSessionFromCookie } from '~/lib/auth-client';
 import type { Project } from '@managementapp/types';
+import { getCurrentUserFn } from '~/server/fns/auth';
 
 export const Route = createFileRoute('/dashboard')({
+  beforeLoad: async () => {
+    const user = await getCurrentUserFn();
+
+    if (!user) {
+      throw redirect({ to: '/auth/sign-in' });
+    }
+  },
   component: Dashboard,
 });
-
 function Dashboard() {
   const { data: projects, isLoading } = useQuery({
     queryKey: ['projects'],
@@ -48,7 +56,7 @@ function Dashboard() {
                 <Skeleton key={i} className="h-16 w-full" />
               ))
             ) : projects?.map((p: Project) => (
-              <Link key={p.id} to="/projects/$id" params={{ id: p.id }} className="block p-4 border rounded hover:bg-accent">
+              <Link key={p.id} to="/projects/$id" params={{ id: p.id }} search={{ page: 1, limit: 10 }} className="block p-4 border rounded hover:bg-accent">
                 <div className="font-medium">{p.name}</div>
                 <div className="text-sm text-muted-foreground">{p.status}</div>
               </Link>
