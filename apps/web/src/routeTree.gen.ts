@@ -19,7 +19,7 @@ import { Route as ProjectsNewImport } from './routes/projects.new'
 import { Route as ProjectsIdImport } from './routes/projects.$id'
 import { Route as AuthSignUpImport } from './routes/auth.sign-up'
 import { Route as AuthSignInImport } from './routes/auth.sign-in'
-import { Route as ProjectsIdEditImport } from './routes/projects.$id.edit'
+import { Route as ProjectsIdEditImport } from './routes/projects.$id_.edit'
 
 // Create/Update Routes
 
@@ -71,9 +71,9 @@ const AuthSignInRoute = AuthSignInImport.update({
 } as any)
 
 const ProjectsIdEditRoute = ProjectsIdEditImport.update({
-  id: '/edit',
-  path: '/edit',
-  getParentRoute: () => ProjectsIdRoute,
+  id: '/projects/$id_/edit',
+  path: '/projects/$id/edit',
+  getParentRoute: () => rootRoute,
 } as any)
 
 // Populate the FileRoutesByPath interface
@@ -136,29 +136,17 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsIndexImport
       parentRoute: typeof rootRoute
     }
-    '/projects/$id/edit': {
-      id: '/projects/$id/edit'
-      path: '/edit'
+    '/projects/$id_/edit': {
+      id: '/projects/$id_/edit'
+      path: '/projects/$id/edit'
       fullPath: '/projects/$id/edit'
       preLoaderRoute: typeof ProjectsIdEditImport
-      parentRoute: typeof ProjectsIdImport
+      parentRoute: typeof rootRoute
     }
   }
 }
 
 // Create and export the route tree
-
-interface ProjectsIdRouteChildren {
-  ProjectsIdEditRoute: typeof ProjectsIdEditRoute
-}
-
-const ProjectsIdRouteChildren: ProjectsIdRouteChildren = {
-  ProjectsIdEditRoute: ProjectsIdEditRoute,
-}
-
-const ProjectsIdRouteWithChildren = ProjectsIdRoute._addFileChildren(
-  ProjectsIdRouteChildren,
-)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -166,7 +154,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof DashboardRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/auth/sign-up': typeof AuthSignUpRoute
-  '/projects/$id': typeof ProjectsIdRouteWithChildren
+  '/projects/$id': typeof ProjectsIdRoute
   '/projects/new': typeof ProjectsNewRoute
   '/projects': typeof ProjectsIndexRoute
   '/projects/$id/edit': typeof ProjectsIdEditRoute
@@ -178,7 +166,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof DashboardRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/auth/sign-up': typeof AuthSignUpRoute
-  '/projects/$id': typeof ProjectsIdRouteWithChildren
+  '/projects/$id': typeof ProjectsIdRoute
   '/projects/new': typeof ProjectsNewRoute
   '/projects': typeof ProjectsIndexRoute
   '/projects/$id/edit': typeof ProjectsIdEditRoute
@@ -191,10 +179,10 @@ export interface FileRoutesById {
   '/dashboard': typeof DashboardRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/auth/sign-up': typeof AuthSignUpRoute
-  '/projects/$id': typeof ProjectsIdRouteWithChildren
+  '/projects/$id': typeof ProjectsIdRoute
   '/projects/new': typeof ProjectsNewRoute
   '/projects/': typeof ProjectsIndexRoute
-  '/projects/$id/edit': typeof ProjectsIdEditRoute
+  '/projects/$id_/edit': typeof ProjectsIdEditRoute
 }
 
 export interface FileRouteTypes {
@@ -230,7 +218,7 @@ export interface FileRouteTypes {
     | '/projects/$id'
     | '/projects/new'
     | '/projects/'
-    | '/projects/$id/edit'
+    | '/projects/$id_/edit'
   fileRoutesById: FileRoutesById
 }
 
@@ -240,9 +228,10 @@ export interface RootRouteChildren {
   DashboardRoute: typeof DashboardRoute
   AuthSignInRoute: typeof AuthSignInRoute
   AuthSignUpRoute: typeof AuthSignUpRoute
-  ProjectsIdRoute: typeof ProjectsIdRouteWithChildren
+  ProjectsIdRoute: typeof ProjectsIdRoute
   ProjectsNewRoute: typeof ProjectsNewRoute
   ProjectsIndexRoute: typeof ProjectsIndexRoute
+  ProjectsIdEditRoute: typeof ProjectsIdEditRoute
 }
 
 const rootRouteChildren: RootRouteChildren = {
@@ -251,9 +240,10 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardRoute: DashboardRoute,
   AuthSignInRoute: AuthSignInRoute,
   AuthSignUpRoute: AuthSignUpRoute,
-  ProjectsIdRoute: ProjectsIdRouteWithChildren,
+  ProjectsIdRoute: ProjectsIdRoute,
   ProjectsNewRoute: ProjectsNewRoute,
   ProjectsIndexRoute: ProjectsIndexRoute,
+  ProjectsIdEditRoute: ProjectsIdEditRoute,
 }
 
 export const routeTree = rootRoute
@@ -273,7 +263,8 @@ export const routeTree = rootRoute
         "/auth/sign-up",
         "/projects/$id",
         "/projects/new",
-        "/projects/"
+        "/projects/",
+        "/projects/$id_/edit"
       ]
     },
     "/": {
@@ -292,10 +283,7 @@ export const routeTree = rootRoute
       "filePath": "auth.sign-up.tsx"
     },
     "/projects/$id": {
-      "filePath": "projects.$id.tsx",
-      "children": [
-        "/projects/$id/edit"
-      ]
+      "filePath": "projects.$id.tsx"
     },
     "/projects/new": {
       "filePath": "projects.new.tsx"
@@ -303,9 +291,8 @@ export const routeTree = rootRoute
     "/projects/": {
       "filePath": "projects.index.tsx"
     },
-    "/projects/$id/edit": {
-      "filePath": "projects.$id.edit.tsx",
-      "parent": "/projects/$id"
+    "/projects/$id_/edit": {
+      "filePath": "projects.$id_.edit.tsx"
     }
   }
 }

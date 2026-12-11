@@ -1,22 +1,36 @@
-import { renderToPipeableStream } from 'react-dom/server';
-import { RouterProvider } from '@tanstack/react-router';
+import { defaultStreamHandler } from '@tanstack/react-start-server';
 import { createRouter } from './router';
+import { createStartHandler } from '@tanstack/react-start-server';
+import { getRouterManifest } from '@tanstack/react-start-router-manifest';
+import { setCurrentSSRRequest, getCurrentSSRRequest } from './server/ssr-context';
 
-export default function render(request: Request): Promise<Response> {
-  const router = createRouter();
+// Wrapper around createRouter that uses the current SSR request when no argument is provided
+const createRouterWithRequest = (request?: Request) => {
+  return createRouter(request ?? getCurrentSSRRequest());
+};
 
-  return new Promise((resolve) => {
-    const { pipe } = renderToPipeableStream(
-      <RouterProvider router={router} />,
-      {
-        onAllReady() {
-          const html = `<!DOCTYPE html><html><head><title>Management App</title></head><body><div id="root"></div></body></html>`;
-          resolve(new Response(html, { headers: { 'Content-Type': 'text/html' } }));
-        },
-        onShellError() {
-          resolve(new Response('Server Error', { status: 500 }));
-        },
-      }
-    );
-  });
-}
+// Custom handler callback that sets the SSR context before calling the default handler
+const handlerWithRequest = async ({ request, router, responseHeaders }: { request: Request; router: any; responseHeaders: Headers }) => {
+  if (!request) {
+    return new Response('No request', { status: 400 });
+  }
+
+  const previousRequest = getCurrentSSRRequest();
+  setCurrentSSRRequest(request);
+
+  try {
+    return await defaultStreamHandler({
+      request,
+      router: router ?? createRouter(request),
+      responseHeaders,
+    });
+  } finally {
+    // Restore previous request
+    setCurrentSSRRequest(previousRequest);
+  }
+};
+
+export default createStartHandler({
+  createRouter: createRouterWithRequest,
+  getRouterManifest,
+})(handlerWithRequest);

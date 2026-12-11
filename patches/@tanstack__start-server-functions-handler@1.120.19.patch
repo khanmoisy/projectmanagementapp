@@ -1,0 +1,109 @@
+diff --git a/dist/esm/index.js b/dist/esm/index.js
+index cb5f1e3329d708d3da286f7e3a40ab07629d1d48..d46a218f691de7af5b68c270d23ef021d20354f3 100644
+--- a/dist/esm/index.js
++++ b/dist/esm/index.js
+@@ -94,14 +94,42 @@ ServerFn Request: ${serverFnId}`);
+             payload2 = search.payload;
+           }
+           payload2 = payload2 ? startSerializer.parse(payload2) : payload2;
++
++          // Fix: For GET requests, ensure payload2 is a valid object
++          // The client may not send a payload query param for createServerFn with no data
++          // In that case, default to empty object so __executeServer doesn't receive undefined
++          if (payload2 === undefined || payload2 === null) {
++            payload2 = {}
++          }
++          // Ensure context exists for authentication
++          if (typeof payload2 === 'object' && payload2 !== null) {
++            payload2.context = payload2.context || {}
++            payload2.context.request = request
++          }
++
+           return await action(payload2, signal);
+         }
+         const jsonPayloadAsString = await request.text();
+         const payload = startSerializer.parse(jsonPayloadAsString);
+         if (isCreateServerFn) {
++          // Inject request into context for createServerFn handlers
++          if (payload && typeof payload === 'object' && payload.context) {
++            payload.context.request = request
++          }
+           return await action(payload, signal);
+         }
+-        return await action(...payload, signal);
++        // Fix: The client sends args as an array with a single object { data, context }
++        // but the action function expects { data, context } object, not spread args.
++        // Extract the first element if it's an array with a single object.
++        const actionArgs = Array.isArray(payload) && payload.length === 1 && typeof payload[0] === 'object' ? [payload[0]] : (Array.isArray(payload) ? payload : [payload])
++
++        // Inject request into context for server function handlers
++        // The client sends empty context {}; server must inject request for auth/session access
++        if (actionArgs.length > 0 && actionArgs[0] && typeof actionArgs[0] === 'object' && actionArgs[0].context) {
++          actionArgs[0].context.request = request
++        }
++
++        return await action(...actionArgs, signal);
+       })();
+       if (result.result instanceof Response) {
+         return result.result;
+diff --git a/src/index.ts b/src/index.ts
+index 85cbe87783a55ced68872b789b151390b185246f..807b68269d95e8b913a004dd51256cb53f225fe0 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -155,6 +155,18 @@ async function handleServerRequest({
+           // If there's a payload, we should try to parse it
+           payload = payload ? startSerializer.parse(payload) : payload
+ 
++          // Fix: For GET requests, ensure payload is a valid object
++          // The client may not send a payload query param for createServerFn with no data
++          // In that case, default to empty object so __executeServer doesn't receive undefined
++          if (payload === undefined || payload === null) {
++            payload = {}
++          }
++          // Ensure context exists for authentication
++          if (typeof payload === 'object' && payload !== null) {
++            payload.context = payload.context || {}
++            payload.context.request = request
++          }
++
+           // Send it through!
+           return await action(payload, signal)
+         }
+@@ -169,13 +181,28 @@ async function handleServerRequest({
+         // If this POST request was created by createServerFn,
+         // it's payload will be the only argument
+         if (isCreateServerFn) {
++          // Inject request into context for createServerFn handlers
++          if (payload && typeof payload === 'object' && payload.context) {
++            payload.context.request = request
++          }
+           return await action(payload, signal)
+         }
+ 
+         // Otherwise, we'll spread the payload. Need to
+         // support `use server` functions that take multiple
+         // arguments.
+-        return await action(...(payload as any), signal)
++        // Fix: The client sends args as an array with a single object { data, context }
++        // but the action function expects { data, context } object, not spread args.
++        // Extract the first element if it's an array with a single object.
++        const actionArgs = Array.isArray(payload) && payload.length === 1 && typeof payload[0] === 'object' ? [payload[0]] : (Array.isArray(payload) ? payload : [payload])
++
++        // Inject request into context for server function handlers
++        // The client sends empty context {}; server must inject request for auth/session access
++        if (actionArgs.length > 0 && actionArgs[0] && typeof actionArgs[0] === 'object' && actionArgs[0].context) {
++          actionArgs[0].context.request = request
++        }
++
++        return await action(...actionArgs, signal)
+       })()
+ 
+       // Any time we get a Response back, we should just
+@@ -219,6 +246,7 @@ async function handleServerRequest({
+ 
+       //   setHeaders(event, {
+       //     'Content-Type': 'text/x-component',
++      //     'frame-ancestors': 'none',
+       //   } as any)
+ 
+       //   sendStream(event, response)

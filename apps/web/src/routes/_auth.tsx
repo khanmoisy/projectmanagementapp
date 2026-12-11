@@ -1,12 +1,13 @@
 import { createFileRoute, Outlet, Link } from '@tanstack/react-router';
-import { authClient, signOut } from '~/lib/auth-client';
+import { authClient, signOut, getSessionFromCookie } from '~/lib/auth-client';
 import { redirect } from '@tanstack/react-router';
 import { Button } from '@managementapp/ui';
 
 export const Route = createFileRoute('/_auth')({
-  beforeLoad: async () => {
-    const { data: session } = await authClient.getSession();
-    if (!session?.user) {
+  beforeLoad: async ({ context }) => {
+const request = (context as typeof context & { request?: Request }).request;    if (!request) throw redirect({ to: '/auth/sign-in' });
+    const sessionResult = await getSessionFromCookie(request);
+    if (!sessionResult?.user) {
       throw redirect({ to: '/auth/sign-in' });
     }
   },

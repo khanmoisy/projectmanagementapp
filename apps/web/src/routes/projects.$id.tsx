@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router';
 import { Card, CardContent, CardHeader, CardTitle, Button, Input, Select, SelectTrigger, SelectValue, SelectContent, SelectItem, Label, Tabs, TabsList, TabsTrigger, TabsContent, Badge, Avatar, AvatarFallback } from '@managementapp/ui';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -9,6 +9,7 @@ import { getProjectMembersFn, addProjectMemberFn, removeProjectMemberFn, updateP
 import { computeProgress, formatDate } from '@managementapp/utils';
 import { z } from 'zod';
 import type { Task, TaskStatus, TaskPriority, ProjectMemberRole } from '@managementapp/types';
+import { getCurrentUserFn } from '~/server/fns/auth';
 
 const searchSchema = z.object({
   status: z.enum(['todo', 'in_progress', 'review', 'done']).optional(),
@@ -24,9 +25,23 @@ const memberRoleOptions: ProjectMemberRole[] = ['admin', 'member', 'viewer'];
 
 export const Route = createFileRoute('/projects/$id')({
   validateSearch: searchSchema,
+  beforeLoad: async ({ context, params }) => {
+    // First check authentication
+    const user = await getCurrentUserFn();
+    if (!user) {
+      throw redirect({ to: '/auth/sign-in' });
+    }
+
+    // Then check project access - this will throw if unauthorized
+    try {
+      await getProjectFn({ data: { id: params.id } });
+    } catch (error) {
+      // Unauthorized or Forbidden - redirect to dashboard
+      throw redirect({ to: '/dashboard' });
+    }
+  },
   component: ProjectDetail,
 });
-
 function ProjectDetail() {
   const { id } = Route.useParams();
   const search = Route.useSearch();
@@ -36,43 +51,43 @@ function ProjectDetail() {
   const [deadline, setDeadline] = useState('');
   const [assigneeId, setAssigneeId] = useState('');
   const [newMemberEmail, setNewMemberEmail] = useState('');
-  const [newMemberRole, setNewMemberRole] = useState<ProjectMemberRole>('member');
+  const [newMemberRole, setNewMemberRole] = useState<string>('member');
+  const [buttonText, setButtonText] = useState('Edit Project');
 
-  const { data: project } = useQuery({
+  const handleEditClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    console.log('EDIT PROJECT CLICKED');
+    navigate({ to: '/projects/$id/edit', params: { id }, search: { page: 1, limit: 10 } });
+  };
+
+  // All hooks called unconditionally at the top (useQuery + useMutation)
+  const { data: project, isLoading: projectLoading, error: projectError } = useQuery({
     queryKey: ['projects', id],
     queryFn: () => getProjectFn({ data: { id } }),
+    retry: false,
+    staleTime: 0,
   });
 
-  const { data: tasks } = useQuery({
+  const { data: tasks, isLoading: tasksLoading, error: tasksError } = useQuery({
     queryKey: ['tasks', id],
     queryFn: () => getTasksFn({ data: { projectId: id } }),
+    retry: false,
+    staleTime: 0,
   });
 
-  const { data: members } = useQuery({
+  const { data: members, isLoading: membersLoading, error: membersError } = useQuery({
     queryKey: ['project-members', id],
     queryFn: () => getProjectMembersFn({ data: { projectId: id } }),
+    retry: false,
+    staleTime: 0,
   });
 
-  const filteredTasks = (tasks || [])
-    .filter((t: Task) => {
-      if (search.status && t.status !== search.status) return false;
-      if (search.assigneeId && t.assigneeId !== search.assigneeId) return false;
-      if (search.q && !t.title.toLowerCase().includes(search.q.toLowerCase())) return false;
-      return true;
-    })
-    .sort((a, b) => (a.position || 0) - (b.position || 0));
-
-  const total = filteredTasks.length;
-  const start = (search.page - 1) * search.limit;
-  const pagedTasks = filteredTasks.slice(start, start + search.limit);
-
-  const doneCount = (tasks || []).filter((t: Task) => t.status === 'done').length;
-  const totalCount = (tasks || []).length;
-  const progress = computeProgress(doneCount, totalCount);
-
+  // All useMutation hooks MUST be called unconditionally to maintain hook order
   const createTask = useMutation({
     mutationFn: async (data: { title: string; deadline?: string; assigneeId?: string }) => {
-      return await createTaskFn({ data: { ...data, projectId: id, deadline: data.deadline, assigneeId: data.assigneeId || undefined } });
+      const deadlineIso = data.deadline ? new Date(data.deadline).toISOString() : undefined;
+      return await createTaskFn({ data: { ...data, projectId: id, deadline: deadlineIso, assigneeId: data.assigneeId || undefined } });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tasks', id] });
@@ -106,7 +121,7 @@ function ProjectDetail() {
   });
 
   const addMember = useMutation({
-    mutationFn: async (data: { projectId: string; userId: string; role: ProjectMemberRole }) => {
+    mutationFn: async (data: { projectId: string; email: string; role: ProjectMemberRole }) => {
       return await addProjectMemberFn({ data });
     },
     onSuccess: () => {
@@ -141,8 +156,36 @@ function ProjectDetail() {
     onError: () => toast.error('Failed to update role'),
   });
 
+  // Handle errors and loading AFTER all hooks are called
+  const hasError = projectError || tasksError || membersError;
+  if (hasError) {
+    queryClient.invalidateQueries({ queryKey: ['projects', id] });
+    queryClient.invalidateQueries({ queryKey: ['tasks', id] });
+    queryClient.invalidateQueries({ queryKey: ['project-members', id] });
+    navigate({ to: '/dashboard' });
+    return null;
+  }
+
+  // Show loading state while fetching project data
+  if (projectLoading) {
+    return (
+      <div className="space-y-6">
+        <div className="animate-pulse space-y-4">
+          <div className="h-8 bg-muted rounded w-1/4" />
+          <div className="h-8 bg-muted rounded w-1/2" />
+          <div className="h-8 bg-muted rounded w-1/3" />
+        </div>
+      </div>
+    );
+  }
+
+  // Ensure project data is available before rendering
+  if (!project) {
+    return null;
+  }
+
   const setStatusFilter = (status?: string) => {
-    navigate({ search: (prev) => ({ ...prev, status, page: 1 }) });
+    navigate({ search: (prev) => ({ ...prev, status: status === '' ? undefined : status as TaskStatus | undefined, page: 1 }) });
   };
 
   const setAssigneeFilter = (assigneeId?: string) => {
@@ -169,13 +212,28 @@ function ProjectDetail() {
     updateTask.mutate({ taskId, data: { assigneeId: assigneeId || null } });
   };
 
+  const filteredTasks = (tasks || [])
+    .filter((t: Task) => {
+      if (search.status && t.status !== search.status) return false;
+      if (search.assigneeId && t.assigneeId !== search.assigneeId) return false;
+      if (search.q && !t.title.toLowerCase().includes(search.q.toLowerCase())) return false;
+      return true;
+    })
+    .sort((a, b) => (a.position || 0) - (b.position || 0));
+
+  const total = filteredTasks.length;
+  const start = (search.page - 1) * search.limit;
+  const pagedTasks = filteredTasks.slice(start, start + search.limit);
+
+  const doneCount = (tasks || []).filter((t: Task) => t.status === 'done').length;
+  const totalCount = (tasks || []).length;
+  const progress = computeProgress(doneCount, totalCount);
+
   const uniqueAssignees = [...new Set((tasks || []).map((t) => t.assigneeId).filter(Boolean))] as string[];
 
   const handleAddMember = (e: React.FormEvent) => {
     e.preventDefault();
-    // In a real app, you'd look up the user by email
-    // For now, we'll use the email as userId (demo purposes)
-    addMember.mutate({ projectId: id, userId: newMemberEmail, role: newMemberRole });
+    addMember.mutate({ projectId: id, email: newMemberEmail, role: newMemberRole as ProjectMemberRole });
   };
 
   return (
@@ -186,9 +244,14 @@ function ProjectDetail() {
           <p className="text-muted-foreground">{project?.description}</p>
         </div>
         <div className="flex gap-2">
-          <Link to="/projects/$id/edit" params={{ id }}>
-            <Button variant="outline">Edit Project</Button>
-          </Link>
+          <button
+            id="edit-project-diagnostic"
+            type="button"
+            onClick={handleEditClick}
+            className="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-accent bg-background text-foreground border-input"
+          >
+            {buttonText}
+          </button>
         </div>
       </div>
 

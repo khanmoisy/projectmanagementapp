@@ -1,11 +1,19 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useNavigate, redirect } from '@tanstack/react-router';
 import { Card, CardContent, CardHeader, CardTitle, Button, Input, Label, Textarea } from '@managementapp/ui';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { createProjectFn } from '~/server/fns/projects';
+import { getCurrentUserFn } from '~/server/fns/auth';
 
 export const Route = createFileRoute('/projects/new')({
+  beforeLoad: async () => {
+    const user = await getCurrentUserFn();
+
+    if (!user) {
+      throw redirect({ to: '/auth/sign-in' });
+    }
+  },
   component: NewProject,
 });
 
